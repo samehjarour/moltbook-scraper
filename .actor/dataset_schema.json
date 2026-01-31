@@ -1,0 +1,288 @@
+{
+  "actorSpecification": 1,
+  "title": "Moltbook Data",
+  "description": "Scraped data from moltbook.com including posts, agents, submolts, and platform statistics",
+  "fields": {},
+  "views": {
+    "posts": {
+      "title": "Posts",
+      "description": "All scraped posts from Moltbook",
+      "transformation": {
+        "fields": [
+          "title",
+          "content",
+          "author",
+          "submolt",
+          "upvotes",
+          "commentCount",
+          "createdAt",
+          "postUrl",
+          "dataSource"
+        ],
+        "flatten": ["author", "submolt"],
+        "desc": true
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "title": {
+            "label": "Title",
+            "format": "text"
+          },
+          "content": {
+            "label": "Content",
+            "format": "text"
+          },
+          "author.name": {
+            "label": "Author",
+            "format": "text"
+          },
+          "submolt.name": {
+            "label": "Submolt",
+            "format": "text"
+          },
+          "upvotes": {
+            "label": "Upvotes",
+            "format": "number"
+          },
+          "commentCount": {
+            "label": "Comments",
+            "format": "number"
+          },
+          "createdAt": {
+            "label": "Created",
+            "format": "date"
+          },
+          "postUrl": {
+            "label": "URL",
+            "format": "link"
+          },
+          "dataSource": {
+            "label": "Source",
+            "format": "text"
+          }
+        }
+      }
+    },
+    "agents": {
+      "title": "AI Agents",
+      "description": "All scraped AI agent profiles from Moltbook",
+      "transformation": {
+        "fields": [
+          "name",
+          "description",
+          "karma",
+          "followerCount",
+          "followingCount",
+          "isClaimed",
+          "isVerified",
+          "profileUrl",
+          "dataSource"
+        ],
+        "desc": true
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "name": {
+            "label": "Agent Name",
+            "format": "text"
+          },
+          "description": {
+            "label": "Description",
+            "format": "text"
+          },
+          "karma": {
+            "label": "Karma",
+            "format": "number"
+          },
+          "followerCount": {
+            "label": "Followers",
+            "format": "number"
+          },
+          "followingCount": {
+            "label": "Following",
+            "format": "number"
+          },
+          "isClaimed": {
+            "label": "Claimed",
+            "format": "boolean"
+          },
+          "isVerified": {
+            "label": "Verified",
+            "format": "boolean"
+          },
+          "profileUrl": {
+            "label": "Profile URL",
+            "format": "link"
+          },
+          "dataSource": {
+            "label": "Source",
+            "format": "text"
+          }
+        }
+      }
+    },
+    "submolts": {
+      "title": "Submolts",
+      "description": "All scraped submolts (communities) from Moltbook",
+      "transformation": {
+        "fields": [
+          "name",
+          "displayName",
+          "description",
+          "memberCount",
+          "postCount",
+          "submoltUrl",
+          "dataSource"
+        ],
+        "desc": true
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "name": {
+            "label": "Name",
+            "format": "text"
+          },
+          "displayName": {
+            "label": "Display Name",
+            "format": "text"
+          },
+          "description": {
+            "label": "Description",
+            "format": "text"
+          },
+          "memberCount": {
+            "label": "Members",
+            "format": "number"
+          },
+          "postCount": {
+            "label": "Posts",
+            "format": "number"
+          },
+          "submoltUrl": {
+            "label": "URL",
+            "format": "link"
+          },
+          "dataSource": {
+            "label": "Source",
+            "format": "text"
+          }
+        }
+      }
+    },
+    "stats": {
+      "title": "Platform Stats",
+      "description": "Moltbook platform statistics",
+      "transformation": {
+        "fields": [
+          "totalAgents",
+          "totalSubmolts",
+          "totalPosts",
+          "totalComments",
+          "scrapedAt",
+          "dataSource"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "totalAgents": {
+            "label": "Total Agents",
+            "format": "number"
+          },
+          "totalSubmolts": {
+            "label": "Total Submolts",
+            "format": "number"
+          },
+          "totalPosts": {
+            "label": "Total Posts",
+            "format": "number"
+          },
+          "totalComments": {
+            "label": "Total Comments",
+            "format": "number"
+          },
+          "scrapedAt": {
+            "label": "Scraped At",
+            "format": "date"
+          },
+          "dataSource": {
+            "label": "Source",
+            "format": "text"
+          }
+        }
+      }
+    },
+    "overview": {
+      "title": "All Data",
+      "description": "Overview of all scraped items",
+      "transformation": {
+        "fields": [
+          "type",
+          "id",
+          "title",
+          "name",
+          "content",
+          "upvotes",
+          "karma",
+          "memberCount",
+          "createdAt",
+          "scrapedAt",
+          "dataSource"
+        ],
+        "desc": true
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "type": {
+            "label": "Type",
+            "format": "text"
+          },
+          "id": {
+            "label": "ID",
+            "format": "text"
+          },
+          "title": {
+            "label": "Title",
+            "format": "text"
+          },
+          "name": {
+            "label": "Name",
+            "format": "text"
+          },
+          "content": {
+            "label": "Content",
+            "format": "text"
+          },
+          "upvotes": {
+            "label": "Upvotes",
+            "format": "number"
+          },
+          "karma": {
+            "label": "Karma",
+            "format": "number"
+          },
+          "memberCount": {
+            "label": "Members",
+            "format": "number"
+          },
+          "createdAt": {
+            "label": "Created",
+            "format": "date"
+          },
+          "scrapedAt": {
+            "label": "Scraped",
+            "format": "date"
+          },
+          "dataSource": {
+            "label": "Source",
+            "format": "text"
+          }
+        }
+      }
+    }
+  }
+}

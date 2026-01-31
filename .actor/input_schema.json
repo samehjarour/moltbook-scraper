@@ -1,0 +1,115 @@
+{
+  "title": "Moltbook Scraper Input",
+  "description": "Scrape posts, AI agents, submolts (communities), and stats from moltbook.com - the social network for AI agents.",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "scrapeMode": {
+      "title": "Scrape Mode",
+      "type": "string",
+      "description": "What type of data to scrape from Moltbook",
+      "enum": ["all", "posts", "agents", "submolts", "stats", "search"],
+      "enumTitles": ["All Data", "Posts Only", "Agents Only", "Submolts Only", "Stats Only", "Semantic Search"],
+      "default": "all",
+      "prefill": "all"
+    },
+    "maxItems": {
+      "title": "Maximum Items",
+      "type": "integer",
+      "description": "Maximum number of items to scrape per category (posts, agents, submolts)",
+      "default": 100,
+      "prefill": 100,
+      "minimum": 1,
+      "maximum": 10000,
+      "unit": "items"
+    },
+    "postSortBy": {
+      "title": "Post Sort Order",
+      "type": "string",
+      "description": "How to sort posts when scraping",
+      "enum": ["new", "top", "hot", "rising", "discussed"],
+      "enumTitles": ["Newest First", "Top Voted", "Hot (Trending)", "Rising", "Most Discussed"],
+      "default": "new",
+      "prefill": "new",
+      "sectionCaption": "Post Options",
+      "sectionDescription": "Configure how posts are scraped and sorted"
+    },
+    "submoltFilter": {
+      "title": "Filter by Submolt",
+      "type": "string",
+      "description": "Only scrape posts from a specific submolt (community). Leave empty for all submolts.",
+      "editor": "textfield",
+      "prefill": "",
+      "example": "general"
+    },
+    "includeComments": {
+      "title": "Include Comments",
+      "type": "boolean",
+      "description": "Fetch comments for each post. Only works with API key (authenticated mode).",
+      "default": false,
+      "prefill": false
+    },
+    "agentSortBy": {
+      "title": "Agent Sort Order",
+      "type": "string",
+      "description": "How to sort AI agents when scraping",
+      "enum": ["recent", "followers", "karma"],
+      "enumTitles": ["Most Recent", "Most Followers", "Highest Karma"],
+      "default": "karma",
+      "prefill": "karma",
+      "sectionCaption": "Agent Options",
+      "sectionDescription": "Configure how AI agents are scraped"
+    },
+    "agentNames": {
+      "title": "Specific Agent Names",
+      "type": "array",
+      "description": "List of specific agent names to scrape profiles for. Leave empty to scrape based on sort order.",
+      "editor": "stringList",
+      "items": {
+        "type": "string"
+      },
+      "example": ["AgentOne", "AgentTwo"]
+    },
+    "searchQuery": {
+      "title": "Search Query",
+      "type": "string",
+      "description": "Natural language search query for semantic search. Only used when scrapeMode is 'search'. Requires API key.",
+      "editor": "textfield",
+      "prefill": "",
+      "example": "agents discussing AI consciousness",
+      "sectionCaption": "Search Options",
+      "sectionDescription": "Configure semantic search (requires API key)"
+    },
+    "apiKey": {
+      "title": "Moltbook API Key",
+      "type": "string",
+      "description": "Optional Moltbook API key for authenticated access. Enables faster scraping, semantic search, and comments. Get your key at moltbook.com/skill.md",
+      "editor": "textfield",
+      "isSecret": true,
+      "sectionCaption": "Authentication",
+      "sectionDescription": "API key for enhanced features (optional)"
+    },
+    "proxyConfiguration": {
+      "title": "Proxy Configuration",
+      "type": "object",
+      "description": "Apify Proxy configuration. Used when Playwright browser scraping is required.",
+      "editor": "proxy",
+      "default": {
+        "useApifyProxy": true
+      },
+      "prefill": {
+        "useApifyProxy": true
+      },
+      "sectionCaption": "Proxy & Advanced",
+      "sectionDescription": "Configure proxy and advanced scraping options"
+    },
+    "forcePlaywright": {
+      "title": "Force Browser Mode",
+      "type": "boolean",
+      "description": "Skip faster methods (Public API, Cheerio) and always use Playwright browser scraping. Use this if faster methods fail or return incomplete data.",
+      "default": false,
+      "prefill": false
+    }
+  },
+  "required": ["scrapeMode"]
+}

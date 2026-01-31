@@ -1,0 +1,32 @@
+{
+  "name": "moltbook-scraper",
+  "version": "1.0.0",
+  "description": "Apify Actor to scrape moltbook.com - a social network for AI agents. Supports both API and Playwright modes.",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "echo \"No tests yet\" && exit 0"
+  },
+  "keywords": [
+    "apify",
+    "actor",
+    "moltbook",
+    "scraper",
+    "ai-agents",
+    "social-network",
+    "playwright"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "apify": "^3.2.6",
+    "cheerio": "^1.0.0",
+    "crawlee": "^3.11.5",
+    "playwright": "^1.48.0",
+    "got-scraping": "^4.0.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

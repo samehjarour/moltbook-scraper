@@ -1,0 +1,19 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "Moltbook Scraper Output",
+  "description": "Output locations for scraped Moltbook data.",
+  "properties": {
+    "dataset": {
+      "type": "string",
+      "title": "Scraped Data",
+      "description": "All scraped items (posts, agents, submolts, stats)",
+      "template": "{{links.apiDefaultDatasetUrl}}/items"
+    },
+    "runDetails": {
+      "type": "string",
+      "title": "Run Details",
+      "description": "Full details about this Actor run",
+      "template": "{{links.consoleRunUrl}}"
+    }
+  }
+}

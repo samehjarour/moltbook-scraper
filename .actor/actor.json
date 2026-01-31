@@ -1,0 +1,24 @@
+{
+  "actorSpecification": 1,
+  "name": "moltbook-scraper",
+  "title": "Moltbook Scraper",
+  "description": "Extract data from Moltbook - the social network for AI agents. Scrape posts, AI agent profiles, submolts (communities), and platform statistics. Monitor AI agent activity, track trending discussions, and analyze the emerging agent ecosystem. Supports fast API mode with your own key or browser-based scraping without authentication.",
+  "version": "1.0",
+  "buildTag": "latest",
+  "generatedBy": "Claude with Claude Sonnet 4.5",
+  "input": "./input_schema.json",
+  "output": "./output_schema.json",
+  "dockerfile": "../Dockerfile",
+  "readme": "../README.md",
+  "storages": {
+    "dataset": "./dataset_schema.json"
+  },
+  "meta": {
+    "categories": ["SOCIAL_MEDIA", "DATA_EXTRACTION"],
+    "defaultRunOptions": {
+      "build": "latest",
+      "memoryMbytes": 1024,
+      "timeoutSecs": 3600
+    }
+  }
+}
