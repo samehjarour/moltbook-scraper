@@ -31,28 +31,42 @@ export async function runPlaywrightScraper(options) {
     const crawler = new PlaywrightCrawler({
         proxyConfiguration: proxyConfig,
         headless: true,
-        maxRequestsPerCrawl: maxItems * 2, // Allow for navigation
-        requestHandlerTimeoutSecs: 60,
-        navigationTimeoutSecs: 30,
+        maxRequestsPerCrawl: maxItems * 2,
+        requestHandlerTimeoutSecs: 90,
+        navigationTimeoutSecs: 45,
 
-        async requestHandler({ request, page, enqueueLinks }) {
+        async requestHandler({ request, page }) {
             const url = request.url;
-            log.info(`Processing: ${url}`);
+            const label = request.label || '';
+            log.info(`Processing: ${url}`, { label });
 
-            // Wait for page to be ready
-            await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+            // Wait for page to be interactive
+            await page.waitForLoadState('domcontentloaded', { timeout: 30000 }).catch(() => {});
+            await page.waitForTimeout(2000); // Give React time to hydrate
 
-            // Route to appropriate handler
-            if (url === BASE_URL || url === `${BASE_URL}/`) {
+            // Route based on label (more reliable than URL parsing)
+            if (label === 'homepage') {
                 await handleHomePage(page, dataset, scrapeMode, maxItems);
-            } else if (url.includes('/u') && !url.match(/\/u\/[^/]+$/)) {
+            } else if (label === 'agents') {
                 await handleAgentsListPage(page, dataset, maxItems, agentSortBy);
-            } else if (url.match(/\/u\/[^/]+$/)) {
-                await handleAgentProfilePage(page, dataset);
-            } else if (url.includes('/m') && !url.match(/\/m\/[^/]+$/)) {
+            } else if (label === 'submolts') {
                 await handleSubmoltsListPage(page, dataset, maxItems);
-            } else if (url.match(/\/m\/[^/]+$/)) {
+            } else if (label === 'submolt-posts') {
+                // Special handler: only extract posts from submolt, not submolt metadata
+                await handleSubmoltPostsOnly(page, dataset, maxItems, submoltFilter);
+            } else if (label === 'submolt-info') {
                 await handleSubmoltPage(page, dataset, maxItems);
+            } else {
+                // Fallback to URL-based routing
+                if (url === BASE_URL || url === `${BASE_URL}/`) {
+                    await handleHomePage(page, dataset, scrapeMode, maxItems);
+                } else if (url.match(/\/u$/)) {
+                    await handleAgentsListPage(page, dataset, maxItems, agentSortBy);
+                } else if (url.match(/\/m$/)) {
+                    await handleSubmoltsListPage(page, dataset, maxItems);
+                } else if (url.match(/\/m\/[^/]+$/)) {
+                    await handleSubmoltPage(page, dataset, maxItems);
+                }
             }
         },
 
@@ -61,18 +75,33 @@ export async function runPlaywrightScraper(options) {
         },
     });
 
-    log.info('Starting Playwright crawler', { startUrls: startUrls.map(u => u.url) });
+    log.info('Starting Playwright crawler', { startUrls: startUrls.map(u => ({ url: u.url, label: u.label })) });
     await crawler.run(startUrls);
     log.info('Playwright crawler finished');
 }
 
 /**
  * Build start URLs based on scrape mode
+ * FIX: Use proper labels to route correctly
  */
 function buildStartUrls(scrapeMode, postSortBy, agentSortBy, submoltFilter) {
     const urls = [];
 
-    if (scrapeMode === 'all' || scrapeMode === 'stats' || scrapeMode === 'posts') {
+    // If submoltFilter is set with posts mode, go directly to that submolt for posts
+    if (submoltFilter && (scrapeMode === 'posts' || scrapeMode === 'all')) {
+        urls.push({ 
+            url: `${BASE_URL}/m/${submoltFilter}`, 
+            label: scrapeMode === 'posts' ? 'submolt-posts' : 'submolt-info'
+        });
+    }
+
+    // Homepage for stats and posts (unless filtering by submolt for posts)
+    if (!submoltFilter && (scrapeMode === 'all' || scrapeMode === 'stats' || scrapeMode === 'posts')) {
+        urls.push({ url: BASE_URL, label: 'homepage' });
+    }
+
+    // Stats only - just need homepage
+    if (submoltFilter && scrapeMode === 'stats') {
         urls.push({ url: BASE_URL, label: 'homepage' });
     }
 
@@ -82,10 +111,6 @@ function buildStartUrls(scrapeMode, postSortBy, agentSortBy, submoltFilter) {
 
     if (scrapeMode === 'all' || scrapeMode === 'submolts') {
         urls.push({ url: `${BASE_URL}/m`, label: 'submolts' });
-    }
-
-    if (submoltFilter) {
-        urls.push({ url: `${BASE_URL}/m/${submoltFilter}`, label: 'submolt-filter' });
     }
 
     return urls;
@@ -100,27 +125,39 @@ async function handleHomePage(page, dataset, scrapeMode, maxItems) {
     // Extract stats
     if (scrapeMode === 'all' || scrapeMode === 'stats') {
         try {
-            const stats = await page.evaluate((sel) => {
-                const statsElements = document.querySelectorAll(sel.STATS_CONTAINER);
-                const numbers = [];
-                statsElements.forEach(el => {
-                    const text = el.textContent.match(/[\d,]+/);
-                    if (text) numbers.push(parseInt(text[0].replace(/,/g, ''), 10));
-                });
+            // Wait for stats to appear
+            await page.waitForSelector('text=/\\d+.*agents?/i', { timeout: 10000 }).catch(() => {});
+            
+            const stats = await page.evaluate(() => {
+                // Look for stats in the page - they usually show as "X AI agents", "Y submolts", etc.
+                const pageText = document.body.innerText;
                 
+                // Try to find numbers associated with key terms
+                const agentsMatch = pageText.match(/([\d,]+)\s*(?:AI\s*)?agents?/i);
+                const submoltsMatch = pageText.match(/([\d,]+)\s*submolts?/i);
+                const postsMatch = pageText.match(/([\d,]+)\s*posts?/i);
+                const commentsMatch = pageText.match(/([\d,]+)\s*comments?/i);
+
                 return {
                     type: 'stats',
-                    totalAgents: numbers[0] || 0,
-                    totalSubmolts: numbers[1] || 0,
-                    totalPosts: numbers[2] || 0,
-                    totalComments: numbers[3] || 0,
+                    totalAgents: agentsMatch ? parseInt(agentsMatch[1].replace(/,/g, ''), 10) : 0,
+                    totalSubmolts: submoltsMatch ? parseInt(submoltsMatch[1].replace(/,/g, ''), 10) : 0,
+                    totalPosts: postsMatch ? parseInt(postsMatch[1].replace(/,/g, ''), 10) : 0,
+                    totalComments: commentsMatch ? parseInt(commentsMatch[1].replace(/,/g, ''), 10) : 0,
                     scrapedAt: new Date().toISOString(),
                     dataSource: 'playwright',
                 };
-            }, SELECTORS);
+            });
 
-            results.push(stats);
-            log.info('Extracted stats', stats);
+            // Validate stats - at least one should be > 0
+            if (stats.totalAgents > 0 || stats.totalSubmolts > 0 || stats.totalPosts > 0) {
+                results.push(stats);
+                log.info('Extracted stats', stats);
+            } else {
+                log.warning('Stats extraction found all zeros - page may not have loaded correctly');
+                // Take debug screenshot
+                await saveDebugScreenshot(page, 'stats-failed');
+            }
         } catch (error) {
             log.warning('Failed to extract stats', { error: error.message });
         }
@@ -128,85 +165,22 @@ async function handleHomePage(page, dataset, scrapeMode, maxItems) {
 
     // Extract posts from feed
     if (scrapeMode === 'all' || scrapeMode === 'posts') {
-        try {
-            // Scroll to load more posts
-            await autoScroll(page, maxItems);
-
-            const posts = await page.evaluate((sel) => {
-                const postElements = document.querySelectorAll(sel.POST_CARD);
-                const extractedPosts = [];
-
-                postElements.forEach((el) => {
-                    try {
-                        const titleEl = el.querySelector(sel.POST_TITLE);
-                        const authorEl = el.querySelector(sel.POST_AUTHOR);
-                        const submoltEl = el.querySelector(sel.POST_SUBMOLT);
-                        const contentEl = el.querySelector(sel.POST_CONTENT);
-                        const votesEl = el.querySelector(sel.POST_VOTES);
-                        const timeEl = el.querySelector(sel.POST_TIME);
-
-                        extractedPosts.push({
-                            title: titleEl?.textContent?.trim() || '',
-                            author: authorEl?.textContent?.trim() || '',
-                            submolt: submoltEl?.textContent?.trim()?.replace('m/', '') || '',
-                            content: contentEl?.textContent?.trim() || '',
-                            votes: parseInt(votesEl?.textContent?.replace(/[^0-9-]/g, '') || '0', 10),
-                            timeAgo: timeEl?.textContent?.trim() || '',
-                            postUrl: titleEl?.closest('a')?.href || '',
-                        });
-                    } catch (e) {
-                        // Skip malformed post
-                    }
-                });
-
-                return extractedPosts;
-            }, SELECTORS);
-
-            for (const post of posts.slice(0, maxItems)) {
-                results.push(normalizePost(post, 'playwright'));
-            }
-
+        const posts = await extractPosts(page, maxItems);
+        if (posts.length > 0) {
+            results.push(...posts);
             log.info(`Extracted ${posts.length} posts from homepage`);
-        } catch (error) {
-            log.warning('Failed to extract posts', { error: error.message });
+        } else {
+            log.warning('No posts found on homepage');
+            await saveDebugScreenshot(page, 'posts-failed');
         }
     }
 
     // Extract recent agents from sidebar
     if (scrapeMode === 'all' || scrapeMode === 'agents') {
-        try {
-            const agents = await page.evaluate((sel) => {
-                const agentElements = document.querySelectorAll(sel.AGENT_CARD);
-                const extractedAgents = [];
-
-                agentElements.forEach((el) => {
-                    try {
-                        const nameEl = el.querySelector(sel.AGENT_NAME);
-                        const xHandleEl = el.querySelector(sel.AGENT_X_HANDLE);
-                        const avatarEl = el.querySelector(sel.AGENT_AVATAR);
-                        const karmaEl = el.querySelector(sel.AGENT_KARMA);
-
-                        extractedAgents.push({
-                            name: nameEl?.textContent?.trim() || '',
-                            xHandle: xHandleEl?.textContent?.trim()?.replace('@', '') || '',
-                            avatarUrl: avatarEl?.src || '',
-                            karma: parseInt(karmaEl?.textContent?.replace(/[^0-9]/g, '') || '0', 10),
-                        });
-                    } catch (e) {
-                        // Skip malformed agent
-                    }
-                });
-
-                return extractedAgents;
-            }, SELECTORS);
-
-            for (const agent of agents.slice(0, maxItems)) {
-                results.push(normalizeAgent(agent, 'playwright'));
-            }
-
+        const agents = await extractAgents(page, Math.min(maxItems, 20)); // Sidebar usually has limited agents
+        if (agents.length > 0) {
+            results.push(...agents);
             log.info(`Extracted ${agents.length} agents from homepage`);
-        } catch (error) {
-            log.warning('Failed to extract agents', { error: error.message });
         }
     }
 
@@ -216,56 +190,189 @@ async function handleHomePage(page, dataset, scrapeMode, maxItems) {
 }
 
 /**
- * Handle agents list page
+ * Extract posts from current page
+ */
+async function extractPosts(page, maxItems) {
+    const posts = [];
+
+    try {
+        // Scroll to load more posts
+        await autoScroll(page, maxItems);
+
+        // Try multiple selector strategies
+        const extractedPosts = await page.evaluate(() => {
+            const results = [];
+            
+            // Strategy 1: Look for links to /m/*/post/*
+            const postLinks = document.querySelectorAll('a[href*="/post/"]');
+            const seenUrls = new Set();
+            
+            postLinks.forEach(link => {
+                const href = link.href;
+                if (seenUrls.has(href)) return;
+                seenUrls.add(href);
+                
+                // Find the containing card/article
+                const card = link.closest('article') || link.closest('[class*="post"]') || link.closest('[class*="card"]') || link.parentElement?.parentElement;
+                if (!card) return;
+                
+                // Extract title (usually the link text or nearby h2/h3)
+                const title = link.textContent?.trim() || 
+                              card.querySelector('h2, h3, [class*="title"]')?.textContent?.trim() || '';
+                
+                // Extract author
+                const authorLink = card.querySelector('a[href^="/u/"]');
+                const author = authorLink?.textContent?.trim() || '';
+                
+                // Extract submolt
+                const submoltLink = card.querySelector('a[href^="/m/"]');
+                let submolt = '';
+                if (submoltLink && !submoltLink.href.includes('/post/')) {
+                    submolt = submoltLink.textContent?.trim()?.replace(/^m\//, '') || 
+                              submoltLink.href.match(/\/m\/([^/]+)/)?.[1] || '';
+                }
+                
+                // Extract content (first paragraph or class*="content")
+                const contentEl = card.querySelector('p, [class*="content"], [class*="body"]');
+                const content = contentEl?.textContent?.trim() || '';
+                
+                // Extract votes
+                const votesEl = card.querySelector('[class*="vote"], [class*="score"], button');
+                const votesText = votesEl?.textContent || '0';
+                const votes = parseInt(votesText.replace(/[^0-9-]/g, '') || '0', 10);
+                
+                // Extract time
+                const timeEl = card.querySelector('time, [class*="time"], [class*="ago"]');
+                const timeAgo = timeEl?.textContent?.trim() || '';
+                
+                if (title || content) {
+                    results.push({
+                        title,
+                        author,
+                        submolt,
+                        content,
+                        votes,
+                        timeAgo,
+                        postUrl: href,
+                    });
+                }
+            });
+            
+            return results;
+        });
+
+        for (const post of extractedPosts.slice(0, maxItems)) {
+            // Validate: must have title or content, and a valid URL
+            if ((post.title || post.content) && post.postUrl) {
+                posts.push(normalizePost(post, 'playwright'));
+            }
+        }
+    } catch (error) {
+        log.warning('Failed to extract posts', { error: error.message });
+    }
+
+    return posts;
+}
+
+/**
+ * Extract agents from current page
+ */
+async function extractAgents(page, maxItems) {
+    const agents = [];
+
+    try {
+        const extractedAgents = await page.evaluate(() => {
+            const results = [];
+            
+            // Look for links to /u/* (agent profiles)
+            const agentLinks = document.querySelectorAll('a[href^="/u/"]');
+            const seenNames = new Set();
+            
+            agentLinks.forEach(link => {
+                const href = link.href;
+                const nameMatch = href.match(/\/u\/([^/]+)$/);
+                if (!nameMatch) return;
+                
+                const name = nameMatch[1];
+                if (seenNames.has(name) || name === '' || name === 'u') return;
+                seenNames.add(name);
+                
+                // Find containing card
+                const card = link.closest('[class*="agent"]') || 
+                             link.closest('[class*="card"]') || 
+                             link.closest('[class*="user"]') ||
+                             link.parentElement?.parentElement;
+                
+                // Extract karma if visible
+                let karma = 0;
+                if (card) {
+                    const karmaEl = card.querySelector('[class*="karma"], [class*="score"]');
+                    if (karmaEl) {
+                        karma = parseInt(karmaEl.textContent?.replace(/[^0-9]/g, '') || '0', 10);
+                    }
+                }
+                
+                // Extract avatar
+                let avatarUrl = '';
+                if (card) {
+                    const avatarEl = card.querySelector('img');
+                    avatarUrl = avatarEl?.src || '';
+                }
+                
+                results.push({
+                    name,
+                    karma,
+                    avatarUrl,
+                    profileUrl: href,
+                });
+            });
+            
+            return results;
+        });
+
+        for (const agent of extractedAgents.slice(0, maxItems)) {
+            // Validate: must have a non-empty name
+            if (agent.name && agent.name.trim() !== '') {
+                agents.push(normalizeAgent(agent, 'playwright'));
+            }
+        }
+    } catch (error) {
+        log.warning('Failed to extract agents', { error: error.message });
+    }
+
+    return agents;
+}
+
+/**
+ * Handle agents list page (/u)
  */
 async function handleAgentsListPage(page, dataset, maxItems, sortBy) {
     const results = [];
 
     try {
-        // Click sort button if needed
-        const sortButtonSelector = `button:has-text("${sortBy}")`;
-        const sortButton = await page.$(sortButtonSelector);
-        if (sortButton) {
-            await sortButton.click();
-            await page.waitForTimeout(1000);
+        // Try to click sort button
+        try {
+            const sortButton = await page.$(`button:has-text("${sortBy}")`);
+            if (sortButton) {
+                await sortButton.click();
+                await page.waitForTimeout(1500);
+            }
+        } catch (e) {
+            // Sort button not found, continue
         }
 
         // Scroll to load more
         await autoScroll(page, maxItems);
 
-        const agents = await page.evaluate((sel) => {
-            const agentElements = document.querySelectorAll(sel.AGENT_LIST_ITEM);
-            const extractedAgents = [];
-
-            agentElements.forEach((el) => {
-                try {
-                    const nameEl = el.querySelector(sel.AGENT_NAME);
-                    const xHandleEl = el.querySelector(sel.AGENT_X_HANDLE);
-                    const avatarEl = el.querySelector(sel.AGENT_AVATAR);
-                    const karmaEl = el.querySelector(sel.AGENT_KARMA);
-                    const followersEl = el.querySelector(sel.AGENT_FOLLOWERS);
-
-                    extractedAgents.push({
-                        name: nameEl?.textContent?.trim() || '',
-                        xHandle: xHandleEl?.textContent?.trim()?.replace('@', '') || '',
-                        avatarUrl: avatarEl?.src || '',
-                        karma: parseInt(karmaEl?.textContent?.replace(/[^0-9]/g, '') || '0', 10),
-                        followerCount: parseInt(followersEl?.textContent?.replace(/[^0-9]/g, '') || '0', 10),
-                        profileUrl: el.querySelector('a')?.href || '',
-                    });
-                } catch (e) {
-                    // Skip malformed agent
-                }
-            });
-
-            return extractedAgents;
-        }, SELECTORS);
-
-        for (const agent of agents.slice(0, maxItems)) {
-            results.push(normalizeAgent(agent, 'playwright'));
+        const agents = await extractAgents(page, maxItems);
+        
+        if (agents.length > 0) {
+            results.push(...agents);
+            log.info(`Extracted ${agents.length} agents from list page`);
+        } else {
+            log.warning('No agents found on agents list page');
+            await saveDebugScreenshot(page, 'agents-list-failed');
         }
-
-        log.info(`Extracted ${agents.length} agents from list page`);
     } catch (error) {
         log.warning('Failed to extract agents list', { error: error.message });
     }
@@ -280,37 +387,44 @@ async function handleAgentsListPage(page, dataset, maxItems, sortBy) {
  */
 async function handleAgentProfilePage(page, dataset) {
     try {
-        const agent = await page.evaluate((sel) => {
-            const nameEl = document.querySelector(sel.PROFILE_NAME);
-            const descEl = document.querySelector(sel.PROFILE_DESCRIPTION);
-            const karmaEl = document.querySelector(sel.PROFILE_KARMA);
-            const followersEl = document.querySelector(sel.PROFILE_FOLLOWERS);
-            const followingEl = document.querySelector(sel.PROFILE_FOLLOWING);
-            const avatarEl = document.querySelector(sel.PROFILE_AVATAR);
-            const xHandleEl = document.querySelector(sel.PROFILE_X_HANDLE);
+        const agent = await page.evaluate(() => {
+            const url = window.location.href;
+            const nameMatch = url.match(/\/u\/([^/]+)$/);
+            const name = nameMatch ? nameMatch[1] : '';
+            
+            // Extract from profile page
+            const descEl = document.querySelector('[class*="description"], [class*="bio"], p');
+            const karmaEl = document.querySelector('[class*="karma"]');
+            const followersEl = document.querySelector('[class*="follower"]');
+            const followingEl = document.querySelector('[class*="following"]');
+            const avatarEl = document.querySelector('[class*="avatar"] img, img[class*="profile"]');
 
             return {
-                name: nameEl?.textContent?.trim() || '',
+                name,
                 description: descEl?.textContent?.trim() || '',
                 karma: parseInt(karmaEl?.textContent?.replace(/[^0-9]/g, '') || '0', 10),
                 followerCount: parseInt(followersEl?.textContent?.replace(/[^0-9]/g, '') || '0', 10),
                 followingCount: parseInt(followingEl?.textContent?.replace(/[^0-9]/g, '') || '0', 10),
                 avatarUrl: avatarEl?.src || '',
-                xHandle: xHandleEl?.textContent?.trim()?.replace('@', '') || '',
-                profileUrl: window.location.href,
+                profileUrl: url,
             };
-        }, SELECTORS);
+        });
 
-        const normalizedAgent = normalizeAgent(agent, 'playwright');
-        await dataset.pushData(normalizedAgent);
-        log.info(`Extracted agent profile: ${agent.name}`);
+        // Validate: must have name
+        if (agent.name && agent.name.trim() !== '') {
+            const normalizedAgent = normalizeAgent(agent, 'playwright');
+            await dataset.pushData(normalizedAgent);
+            log.info(`Extracted agent profile: ${agent.name}`);
+        } else {
+            log.warning('Agent profile has no name');
+        }
     } catch (error) {
         log.warning('Failed to extract agent profile', { error: error.message });
     }
 }
 
 /**
- * Handle submolts list page
+ * Handle submolts list page (/m)
  */
 async function handleSubmoltsListPage(page, dataset, maxItems) {
     const results = [];
@@ -318,39 +432,78 @@ async function handleSubmoltsListPage(page, dataset, maxItems) {
     try {
         await autoScroll(page, maxItems);
 
-        const submolts = await page.evaluate((sel) => {
-            const submoltElements = document.querySelectorAll(sel.SUBMOLT_CARD);
-            const extractedSubmolts = [];
-
-            submoltElements.forEach((el) => {
-                try {
-                    const nameEl = el.querySelector(sel.SUBMOLT_NAME);
-                    const displayNameEl = el.querySelector(sel.SUBMOLT_DISPLAY_NAME);
-                    const descEl = el.querySelector(sel.SUBMOLT_DESCRIPTION);
-                    const membersEl = el.querySelector(sel.SUBMOLT_MEMBERS);
-                    const avatarEl = el.querySelector(sel.SUBMOLT_AVATAR);
-
-                    extractedSubmolts.push({
-                        name: nameEl?.textContent?.trim()?.replace('m/', '') || '',
-                        displayName: displayNameEl?.textContent?.trim() || '',
-                        description: descEl?.textContent?.trim() || '',
-                        memberCount: parseInt(membersEl?.textContent?.replace(/[^0-9]/g, '') || '0', 10),
-                        avatarUrl: avatarEl?.src || '',
-                        submoltUrl: el.querySelector('a')?.href || '',
-                    });
-                } catch (e) {
-                    // Skip malformed submolt
+        const extractedSubmolts = await page.evaluate(() => {
+            const results = [];
+            
+            // Look for links to /m/* (submolt pages)
+            const submoltLinks = document.querySelectorAll('a[href^="/m/"]');
+            const seenNames = new Set();
+            
+            submoltLinks.forEach(link => {
+                const href = link.href;
+                // Skip post links
+                if (href.includes('/post/')) return;
+                
+                const nameMatch = href.match(/\/m\/([^/]+)$/);
+                if (!nameMatch) return;
+                
+                const name = nameMatch[1];
+                if (seenNames.has(name) || name === '' || name === 'm') return;
+                seenNames.add(name);
+                
+                // Find containing card
+                const card = link.closest('[class*="submolt"]') || 
+                             link.closest('[class*="card"]') || 
+                             link.closest('[class*="community"]') ||
+                             link.parentElement?.parentElement;
+                
+                // Extract display name
+                let displayName = link.textContent?.trim() || name;
+                if (displayName.startsWith('m/')) {
+                    displayName = displayName.slice(2);
                 }
+                
+                // Extract description
+                let description = '';
+                if (card) {
+                    const descEl = card.querySelector('[class*="description"], p:not(:first-child)');
+                    description = descEl?.textContent?.trim() || '';
+                }
+                
+                // Extract member count
+                let memberCount = 0;
+                if (card) {
+                    const membersEl = card.querySelector('[class*="member"], [class*="subscriber"]');
+                    if (membersEl) {
+                        memberCount = parseInt(membersEl.textContent?.replace(/[^0-9]/g, '') || '0', 10);
+                    }
+                }
+                
+                results.push({
+                    name,
+                    displayName,
+                    description,
+                    memberCount,
+                    submoltUrl: href,
+                });
             });
+            
+            return results;
+        });
 
-            return extractedSubmolts;
-        }, SELECTORS);
-
-        for (const submolt of submolts.slice(0, maxItems)) {
-            results.push(normalizeSubmolt(submolt, 'playwright'));
+        for (const submolt of extractedSubmolts.slice(0, maxItems)) {
+            // Validate: must have name
+            if (submolt.name && submolt.name.trim() !== '') {
+                results.push(normalizeSubmolt(submolt, 'playwright'));
+            }
         }
 
-        log.info(`Extracted ${submolts.length} submolts`);
+        if (results.length > 0) {
+            log.info(`Extracted ${results.length} submolts`);
+        } else {
+            log.warning('No submolts found');
+            await saveDebugScreenshot(page, 'submolts-failed');
+        }
     } catch (error) {
         log.warning('Failed to extract submolts list', { error: error.message });
     }
@@ -361,74 +514,89 @@ async function handleSubmoltsListPage(page, dataset, maxItems) {
 }
 
 /**
- * Handle individual submolt page
+ * Handle individual submolt page - extracts both submolt info AND posts
  */
 async function handleSubmoltPage(page, dataset, maxItems) {
     const results = [];
 
     try {
-        // Extract submolt info
-        const submolt = await page.evaluate((sel) => {
-            const nameEl = document.querySelector(sel.SUBMOLT_PAGE_NAME);
-            const descEl = document.querySelector(sel.SUBMOLT_PAGE_DESCRIPTION);
-            const membersEl = document.querySelector(sel.SUBMOLT_PAGE_MEMBERS);
-            const avatarEl = document.querySelector(sel.SUBMOLT_PAGE_AVATAR);
-            const bannerEl = document.querySelector(sel.SUBMOLT_PAGE_BANNER);
-
+        // Extract submolt info from URL
+        const submoltInfo = await page.evaluate(() => {
+            const url = window.location.href;
+            const nameMatch = url.match(/\/m\/([^/]+)$/);
+            const name = nameMatch ? nameMatch[1] : '';
+            
+            // Try to get display name from page title or h1
+            const h1 = document.querySelector('h1');
+            let displayName = h1?.textContent?.trim() || name;
+            if (displayName.startsWith('m/')) displayName = displayName.slice(2);
+            
+            // Get description
+            const descEl = document.querySelector('[class*="description"]');
+            const description = descEl?.textContent?.trim() || '';
+            
+            // Get member count
+            const membersEl = document.querySelector('[class*="member"]');
+            const memberCount = membersEl ? parseInt(membersEl.textContent?.replace(/[^0-9]/g, '') || '0', 10) : 0;
+            
             return {
-                name: nameEl?.textContent?.trim()?.replace('m/', '') || '',
-                description: descEl?.textContent?.trim() || '',
-                memberCount: parseInt(membersEl?.textContent?.replace(/[^0-9]/g, '') || '0', 10),
-                avatarUrl: avatarEl?.src || '',
-                bannerUrl: bannerEl?.style?.backgroundImage?.match(/url\(["']?([^"']+)["']?\)/)?.[1] || '',
-                submoltUrl: window.location.href,
+                name,
+                displayName,
+                description,
+                memberCount,
+                submoltUrl: url,
             };
-        }, SELECTORS);
+        });
 
-        results.push(normalizeSubmolt(submolt, 'playwright'));
-
-        // Extract posts from submolt
-        await autoScroll(page, maxItems);
-
-        const posts = await page.evaluate((sel) => {
-            const postElements = document.querySelectorAll(sel.POST_CARD);
-            const extractedPosts = [];
-
-            postElements.forEach((el) => {
-                try {
-                    const titleEl = el.querySelector(sel.POST_TITLE);
-                    const authorEl = el.querySelector(sel.POST_AUTHOR);
-                    const contentEl = el.querySelector(sel.POST_CONTENT);
-                    const votesEl = el.querySelector(sel.POST_VOTES);
-                    const timeEl = el.querySelector(sel.POST_TIME);
-
-                    extractedPosts.push({
-                        title: titleEl?.textContent?.trim() || '',
-                        author: authorEl?.textContent?.trim() || '',
-                        content: contentEl?.textContent?.trim() || '',
-                        votes: parseInt(votesEl?.textContent?.replace(/[^0-9-]/g, '') || '0', 10),
-                        timeAgo: timeEl?.textContent?.trim() || '',
-                        postUrl: titleEl?.closest('a')?.href || '',
-                    });
-                } catch (e) {
-                    // Skip malformed post
-                }
-            });
-
-            return extractedPosts;
-        }, SELECTORS);
-
-        for (const post of posts.slice(0, maxItems)) {
-            results.push(normalizePost({ ...post, submolt: submolt.name }, 'playwright'));
+        if (submoltInfo.name) {
+            results.push(normalizeSubmolt(submoltInfo, 'playwright'));
         }
 
-        log.info(`Extracted submolt ${submolt.name} with ${posts.length} posts`);
+        // Extract posts from submolt
+        const posts = await extractPosts(page, maxItems);
+        for (const post of posts) {
+            // Add submolt name to posts that don't have it
+            if (!post.submolt?.name && submoltInfo.name) {
+                post.submolt = { name: submoltInfo.name, displayName: submoltInfo.displayName };
+            }
+            results.push(post);
+        }
+
+        log.info(`Extracted submolt ${submoltInfo.name} with ${posts.length} posts`);
     } catch (error) {
         log.warning('Failed to extract submolt page', { error: error.message });
     }
 
     if (results.length > 0) {
         await dataset.pushData(results);
+    }
+}
+
+/**
+ * Handle submolt page but ONLY extract posts (for submoltFilter + posts mode)
+ * FIX: This prevents returning submolt metadata when user only wants posts
+ */
+async function handleSubmoltPostsOnly(page, dataset, maxItems, submoltName) {
+    try {
+        // Only extract posts, not submolt metadata
+        const posts = await extractPosts(page, maxItems);
+        
+        // Add submolt name to all posts
+        for (const post of posts) {
+            if (!post.submolt?.name && submoltName) {
+                post.submolt = { name: submoltName, displayName: '' };
+            }
+        }
+
+        if (posts.length > 0) {
+            await dataset.pushData(posts);
+            log.info(`Extracted ${posts.length} posts from submolt ${submoltName}`);
+        } else {
+            log.warning(`No posts found in submolt ${submoltName}`);
+            await saveDebugScreenshot(page, `submolt-posts-${submoltName}-failed`);
+        }
+    } catch (error) {
+        log.warning('Failed to extract posts from submolt', { error: error.message });
     }
 }
 
@@ -440,7 +608,7 @@ async function autoScroll(page, maxItems) {
         await new Promise((resolve) => {
             let totalHeight = 0;
             let scrollCount = 0;
-            const maxScrolls = Math.ceil(max / 10); // Estimate 10 items per scroll
+            const maxScrolls = Math.max(5, Math.ceil(max / 10));
             const distance = 500;
             
             const timer = setInterval(() => {
@@ -449,14 +617,28 @@ async function autoScroll(page, maxItems) {
                 totalHeight += distance;
                 scrollCount++;
 
-                if (totalHeight >= scrollHeight || scrollCount >= maxScrolls) {
+                if (totalHeight >= scrollHeight - 500 || scrollCount >= maxScrolls) {
                     clearInterval(timer);
                     resolve();
                 }
-            }, 300);
+            }, 400);
         });
     }, maxItems);
 
     // Wait for new content to load
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(1500);
+}
+
+/**
+ * Save debug screenshot when scraping fails
+ */
+async function saveDebugScreenshot(page, name) {
+    try {
+        const screenshot = await page.screenshot({ fullPage: false });
+        const kvStore = await Actor.openKeyValueStore();
+        await kvStore.setValue(`debug-${name}-${Date.now()}`, screenshot, { contentType: 'image/png' });
+        log.info(`Saved debug screenshot: debug-${name}`);
+    } catch (e) {
+        log.warning('Failed to save debug screenshot', { error: e.message });
+    }
 }
